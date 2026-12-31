@@ -1,0 +1,15 @@
+# Binaries and test output
+/bin/
+*.exe
+*.test
+*.out
+
+# Local bitcask data directories used during development
+/data/
+*.data
+*.hint
+
+# Editor and OS files
+.DS_Store
+.idea/
+.vscode/
