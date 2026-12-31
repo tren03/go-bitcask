@@ -1,6 +1,9 @@
 package bitcask
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 func TestNewDefaults(t *testing.T) {
 	c, err := New("/tmp/x")
@@ -55,6 +58,15 @@ func TestNewRejectsNonPositiveSizes(t *testing.T) {
 		if _, err := New("/tmp/x", opt); err == nil {
 			t.Errorf("expected error for non-positive %s", name)
 		}
+	}
+}
+
+func TestNewRejectsSizesThatDoNotFitRecordFields(t *testing.T) {
+	if _, err := New("/tmp/x", WithMaxKeySize(math.MaxUint32+1), WithMaxFileSize(1<<40)); err == nil {
+		t.Error("expected error for key size above 4 bytes")
+	}
+	if _, err := New("/tmp/x", WithMaxValueSize(math.MaxUint32+1), WithMaxFileSize(1<<40)); err == nil {
+		t.Error("expected error for value size above 4 bytes")
 	}
 }
 

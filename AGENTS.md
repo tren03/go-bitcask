@@ -26,8 +26,11 @@ values, not environment variables. Environment reading belongs to the caller.
   `WithMaxKeySize`, `WithMaxValueSize`, `WithSyncOnPut`). Fields are unexported.
   Defaults: 256 MiB file size, 1 KiB key, 1 MiB value, sync on put. The data
   directory has no default and is required.
-- Record: fixed 17-byte header (crc, timestamp, flags, key size, value size),
-  then key, then value. Tombstones use a flag byte in the header.
+- Record: fixed 25-byte header (crc, timestamp, sequence number, flags, key size,
+  value size), then key, then value. The timestamp is a uint32 kept for audit and
+  is not used for ordering. The sequence number is a uint64 owned by the writer,
+  restored on open as the highest value seen plus one, and it decides which
+  version of a key is newest. Tombstones use a flag byte in the header.
 - Concurrency: one writer goroutine owns the active file and the keydir. Writes
   send a request with a reply channel. Reads run on the caller's goroutine
   under `sync.RWMutex`.

@@ -5,4 +5,5 @@ type keydirEntry struct {
 	valuePos  int64
 	valueSize int
 	timestamp uint32
+	sequence  uint64
 }

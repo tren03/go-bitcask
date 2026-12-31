@@ -3,6 +3,7 @@ package bitcask
 import (
 	"errors"
 	"fmt"
+	"math"
 )
 
 const (
@@ -12,7 +13,7 @@ const (
 	defaultSyncOnPut    bool  = true
 )
 
-const recordHeaderSize = 17
+const recordHeaderSize = 25
 
 type Config struct {
 	dataDir      string
@@ -64,8 +65,14 @@ func (c Config) validate() error {
 	if c.maxKeySize <= 0 {
 		return fmt.Errorf("bitcask: max key size must be positive, got %d", c.maxKeySize)
 	}
+	if c.maxKeySize > math.MaxUint32 {
+		return fmt.Errorf("bitcask: max key size %d exceeds the 4-byte record field", c.maxKeySize)
+	}
 	if c.maxValueSize <= 0 {
 		return fmt.Errorf("bitcask: max value size must be positive, got %d", c.maxValueSize)
+	}
+	if c.maxValueSize > math.MaxUint32 {
+		return fmt.Errorf("bitcask: max value size %d exceeds the 4-byte record field", c.maxValueSize)
 	}
 	if c.maxFileSize <= 0 {
 		return fmt.Errorf("bitcask: max file size must be positive, got %d", c.maxFileSize)
