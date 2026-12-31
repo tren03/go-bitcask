@@ -35,6 +35,10 @@ values, not environment variables. Environment reading belongs to the caller.
   Failure to acquire it fails `Open`.
 - Startup: a torn record at the tail of the active file is truncated. Corruption
   anywhere else stops the store with an error.
+- Files: every data file stays open for the store's lifetime. The file list is a
+  `map[string]*dataFile` keyed by file UUID. The active file is a pointer into
+  that map. Revisit if the process limit on open files (256 soft limit under
+  launchd) becomes a problem.
 
 Open questions are tracked in the conversation, not here.
 
