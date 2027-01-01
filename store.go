@@ -16,6 +16,10 @@ import (
 	"github.com/google/uuid"
 )
 
+var ErrNotFound = errors.New("bitcask: key not found")
+
+const maxGetAttempts = 3
+
 type Store struct {
 	config  Config
 	mu      sync.RWMutex
@@ -116,6 +120,31 @@ func (s *Store) closeAll() {
 		df.file.Close()
 	}
 	s.lock.Close()
+}
+
+func (s *Store) Get(key string) ([]byte, error) {
+	var lastErr error
+	for range maxGetAttempts {
+		s.mu.RLock()
+		entry, ok := s.keydir[key]
+		if !ok {
+			s.mu.RUnlock()
+			return nil, ErrNotFound
+		}
+		df, ok := s.files[entry.fileID]
+		s.mu.RUnlock()
+		if !ok {
+			lastErr = fmt.Errorf("bitcask: data file %s not open", entry.fileID)
+			continue
+		}
+		value := make([]byte, entry.valueSize)
+		if _, err := df.file.ReadAt(value, entry.valuePos); err != nil {
+			lastErr = err
+			continue
+		}
+		return value, nil
+	}
+	return nil, fmt.Errorf("bitcask: read failed after %d attempts: %w", maxGetAttempts, lastErr)
 }
 
 func (s *Store) scanDataFile(df *dataFile, dead map[string]uint64) (int64, error) {

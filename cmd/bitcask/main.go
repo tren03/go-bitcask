@@ -19,10 +19,18 @@ func main() {
 		os.Exit(1)
 	}
 
-	if _, err := bitcask.Open(cfg); err != nil {
+	store, err := bitcask.Open(cfg)
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 
-	fmt.Println("go-bitcask: store opened in", dataDir)
+	for _, key := range []string{"alpha", "beta"} {
+		value, err := store.Get(key)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "get %s: %v\n", key, err)
+			continue
+		}
+		fmt.Printf("%s = %s\n", key, value)
+	}
 }
