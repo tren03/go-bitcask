@@ -10,7 +10,7 @@ import (
 func main() {
 	dataDir := os.Getenv("BITCASK_DATA_DIR")
 	if dataDir == "" {
-		dataDir = "data"
+		panic("no directory provided for bitcask")
 	}
 
 	cfg, err := bitcask.New(dataDir)
