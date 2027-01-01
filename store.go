@@ -1,11 +1,19 @@
 package bitcask
 
 import (
+	"bufio"
+	"encoding/binary"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
+	"time"
+
+	"github.com/google/uuid"
 )
 
 type Store struct {
@@ -37,10 +45,146 @@ func Open(cfg Config) (*Store, error) {
 		return nil, fmt.Errorf("bitcask: store is locked by another process: %w", err)
 	}
 
-	return &Store{
+	s := &Store{
 		config: cfg,
 		keydir: make(map[string]keydirEntry),
 		files:  make(map[string]*dataFile),
 		lock:   lock,
-	}, nil
+	}
+	if err := s.loadDataFiles(dir); err != nil {
+		s.closeAll()
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *Store) loadDataFiles(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("bitcask: list store directory: %w", err)
+	}
+
+	var newest *dataFile
+	var newestModTime time.Time
+	for _, entry := range entries {
+		id, isData := strings.CutSuffix(entry.Name(), ".data")
+		if !isData || entry.IsDir() {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return fmt.Errorf("bitcask: stat data file %s: %w", id, err)
+		}
+		file, err := os.OpenFile(filepath.Join(dir, entry.Name()), os.O_RDWR, 0)
+		if err != nil {
+			return fmt.Errorf("bitcask: open data file %s: %w", id, err)
+		}
+		df := &dataFile{id: id, file: file, size: info.Size()}
+		s.files[id] = df
+		if newest == nil || info.ModTime().After(newestModTime) {
+			newest, newestModTime = df, info.ModTime()
+		}
+	}
+
+	deletedAt := make(map[string]uint64)
+	for _, df := range s.files {
+		if _, err := s.scanDataFile(df, deletedAt); err != nil {
+			return fmt.Errorf("bitcask: scan data file %s: %w", df.id, err)
+		}
+	}
+
+	if newest == nil {
+		id := uuid.NewString()
+		file, err := os.OpenFile(
+			filepath.Join(dir, id+".data"),
+			os.O_CREATE|os.O_EXCL|os.O_RDWR,
+			0o644,
+		)
+		if err != nil {
+			return fmt.Errorf("bitcask: create active data file: %w", err)
+		}
+		newest = &dataFile{id: id, file: file}
+		s.files[id] = newest
+	}
+	s.active = newest
+	fmt.Println("keydir obj", s.keydir)
+	return nil
+}
+
+func (s *Store) closeAll() {
+	for _, df := range s.files {
+		df.file.Close()
+	}
+	s.lock.Close()
+}
+
+func (s *Store) scanDataFile(df *dataFile, dead map[string]uint64) (int64, error) {
+	maxRecord := int64(recordHeaderSize) + int64(s.config.maxKeySize) + int64(s.config.maxValueSize)
+	r := bufio.NewReader(io.NewSectionReader(df.file, 0, df.size))
+	hdr := make([]byte, recordHeaderSize)
+	var offset int64
+	for {
+		_, err := io.ReadFull(r, hdr)
+		if errors.Is(err, io.EOF) {
+			return offset, nil
+		}
+		if err != nil {
+			return offset, shortOrErr(err)
+		}
+		keySize := int64(binary.BigEndian.Uint32(hdr[17:21]))
+		valueSize := int64(binary.BigEndian.Uint32(hdr[21:25]))
+		total := int64(recordHeaderSize) + keySize + valueSize
+		if total > maxRecord {
+			return offset, ErrCorruptRecord
+		}
+		buf := make([]byte, total)
+		copy(buf, hdr)
+		if _, err := io.ReadFull(r, buf[recordHeaderSize:]); err != nil {
+			return offset, shortOrErr(err)
+		}
+		rec, n, err := decodeRecord(buf)
+		if err != nil {
+			return offset, err
+		}
+		s.apply(rec, df.id, offset, dead)
+		offset += int64(n)
+	}
+}
+
+func (s *Store) apply(rec record, fileID string, offset int64, deletedAt map[string]uint64) {
+	if rec.sequence >= s.nextSeq {
+		s.nextSeq = rec.sequence + 1
+	}
+	key := string(rec.key)
+	current, hasCurrent := s.keydir[key]
+	if rec.tombstone {
+		latestDelete, hasDelete := deletedAt[key]
+		if !hasDelete || rec.sequence > latestDelete {
+			deletedAt[key] = rec.sequence
+		}
+		if hasCurrent && current.sequence < rec.sequence {
+			delete(s.keydir, key)
+		}
+		return
+	}
+	if latestDelete, ok := deletedAt[key]; ok && rec.sequence <= latestDelete {
+		return
+	}
+	if hasCurrent && current.sequence >= rec.sequence {
+		return
+	}
+	s.keydir[key] = keydirEntry{
+		fileID:    fileID,
+		valuePos:  offset + int64(recordHeaderSize+len(rec.key)),
+		valueSize: len(rec.value),
+		timestamp: rec.timestamp,
+		sequence:  rec.sequence,
+	}
+}
+
+func shortOrErr(err error) error {
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		return ErrShortRecord
+	}
+	return err
 }
