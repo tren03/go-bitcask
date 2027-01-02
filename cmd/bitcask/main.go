@@ -34,4 +34,9 @@ func main() {
 		}
 		fmt.Printf("%s = %s\n", key, value)
 	}
+
+	if err := store.Put(context.Background(), "gamma", []byte("three")); err != nil {
+		fmt.Fprintln(os.Stderr, "put gamma:", err)
+		os.Exit(1)
+	}
 }
