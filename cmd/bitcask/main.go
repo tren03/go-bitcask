@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 
@@ -26,7 +27,7 @@ func main() {
 	}
 
 	for _, key := range []string{"alpha", "beta"} {
-		value, err := store.Get(key)
+		value, err := store.Get(context.Background(), key)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "get %s: %v\n", key, err)
 			continue

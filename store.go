@@ -2,6 +2,7 @@ package bitcask
 
 import (
 	"bufio"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -21,13 +22,14 @@ var ErrNotFound = errors.New("bitcask: key not found")
 const maxGetAttempts = 3
 
 type Store struct {
-	config  Config
-	mu      sync.RWMutex
-	keydir  map[string]keydirEntry
-	files   map[string]*dataFile
-	active  *dataFile
-	lock    *os.File
-	nextSeq uint64
+	config   Config
+	mu       sync.RWMutex
+	keydir   map[string]keydirEntry
+	files    map[string]*dataFile
+	active   *dataFile
+	lock     *os.File
+	nextSeq  uint64
+	requests chan putRequest
 }
 
 func Open(cfg Config) (*Store, error) {
@@ -59,6 +61,8 @@ func Open(cfg Config) (*Store, error) {
 		s.closeAll()
 		return nil, err
 	}
+	s.requests = make(chan putRequest)
+	go s.runWriter()
 	return s, nil
 }
 
@@ -122,9 +126,12 @@ func (s *Store) closeAll() {
 	s.lock.Close()
 }
 
-func (s *Store) Get(key string) ([]byte, error) {
+func (s *Store) Get(ctx context.Context, key string) ([]byte, error) {
 	var lastErr error
 	for range maxGetAttempts {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		s.mu.RLock()
 		entry, ok := s.keydir[key]
 		if !ok {

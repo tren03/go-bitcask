@@ -1,6 +1,7 @@
 package bitcask
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -35,7 +36,7 @@ func openSeeded(t *testing.T, parts ...[]byte) *Store {
 
 func TestGetReturnsLatestValue(t *testing.T) {
 	s := openSeeded(t, put(1, "alpha", "one"), put(2, "alpha", "uno"))
-	got, err := s.Get("alpha")
+	got, err := s.Get(context.Background(), "alpha")
 	if err != nil {
 		t.Fatalf("Get: %v", err)
 	}
@@ -46,22 +47,31 @@ func TestGetReturnsLatestValue(t *testing.T) {
 
 func TestGetDeletedKeyIsNotFound(t *testing.T) {
 	s := openSeeded(t, put(1, "beta", "two"), del(2, "beta"))
-	if _, err := s.Get("beta"); !errors.Is(err, ErrNotFound) {
+	if _, err := s.Get(context.Background(), "beta"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("Get error = %v, want ErrNotFound", err)
 	}
 }
 
 func TestGetUnknownKeyIsNotFound(t *testing.T) {
 	s := openSeeded(t, put(1, "alpha", "one"))
-	if _, err := s.Get("missing"); !errors.Is(err, ErrNotFound) {
+	if _, err := s.Get(context.Background(), "missing"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("Get error = %v, want ErrNotFound", err)
+	}
+}
+
+func TestGetCancelledContextReturnsContextError(t *testing.T) {
+	s := openSeeded(t, put(1, "alpha", "one"))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := s.Get(ctx, "alpha"); !errors.Is(err, context.Canceled) {
+		t.Errorf("Get error = %v, want context.Canceled", err)
 	}
 }
 
 func TestGetMissingFileIsNotNotFound(t *testing.T) {
 	s := openSeeded(t, put(1, "alpha", "one"))
 	s.keydir["gone"] = keydirEntry{fileID: "nope", valuePos: 0, valueSize: 1}
-	_, err := s.Get("gone")
+	_, err := s.Get(context.Background(), "gone")
 	if err == nil || errors.Is(err, ErrNotFound) {
 		t.Errorf("Get error = %v, want a read error that is not ErrNotFound", err)
 	}
