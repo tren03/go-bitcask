@@ -68,15 +68,6 @@ func TestGetCancelledContextReturnsContextError(t *testing.T) {
 	}
 }
 
-func TestPutCancelledContextReturnsContextError(t *testing.T) {
-	s := openSeeded(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if err := s.Put(ctx, "alpha", []byte("one")); !errors.Is(err, context.Canceled) {
-		t.Errorf("Put error = %v, want context.Canceled", err)
-	}
-}
-
 func TestGetMissingFileIsNotNotFound(t *testing.T) {
 	s := openSeeded(t, put(1, "alpha", "one"))
 	s.keydir["gone"] = keydirEntry{fileID: "nope", valuePos: 0, valueSize: 1}

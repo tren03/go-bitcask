@@ -22,14 +22,17 @@ var ErrNotFound = errors.New("bitcask: key not found")
 const maxGetAttempts = 3
 
 type Store struct {
-	config   Config
-	mu       sync.RWMutex
-	keydir   map[string]keydirEntry
-	files    map[string]*dataFile
-	active   *dataFile
-	lock     *os.File
-	nextSeq  uint64
-	requests chan putRequest
+	config     Config
+	dir        string
+	mu         sync.RWMutex
+	keydir     map[string]keydirEntry
+	files      map[string]*dataFile
+	active     *dataFile
+	lock       *os.File
+	nextSeq    uint64
+	requests   chan putRequest
+	quit       chan struct{}
+	writerDone chan struct{}
 }
 
 func Open(cfg Config) (*Store, error) {
@@ -53,6 +56,7 @@ func Open(cfg Config) (*Store, error) {
 
 	s := &Store{
 		config: cfg,
+		dir:    dir,
 		keydir: make(map[string]keydirEntry),
 		files:  make(map[string]*dataFile),
 		lock:   lock,
@@ -62,6 +66,8 @@ func Open(cfg Config) (*Store, error) {
 		return nil, err
 	}
 	s.requests = make(chan putRequest)
+	s.quit = make(chan struct{})
+	s.writerDone = make(chan struct{})
 	go s.runWriter()
 	return s, nil
 }
@@ -102,21 +108,35 @@ func (s *Store) loadDataFiles(dir string) error {
 	}
 
 	if newest == nil {
-		id := uuid.NewString()
-		file, err := os.OpenFile(
-			filepath.Join(dir, id+".data"),
-			os.O_CREATE|os.O_EXCL|os.O_RDWR,
-			0o644,
-		)
+		created, err := createDataFile(dir)
 		if err != nil {
-			return fmt.Errorf("bitcask: create active data file: %w", err)
+			return err
 		}
-		newest = &dataFile{id: id, file: file}
-		s.files[id] = newest
+		newest = created
+		s.files[created.id] = newest
 	}
 	s.active = newest
 	fmt.Println("keydir obj", s.keydir)
 	return nil
+}
+
+func createDataFile(dir string) (*dataFile, error) {
+	id := uuid.NewString()
+	file, err := os.OpenFile(
+		filepath.Join(dir, id+".data"),
+		os.O_CREATE|os.O_EXCL|os.O_RDWR,
+		0o644,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("bitcask: create data file: %w", err)
+	}
+	return &dataFile{id: id, file: file}, nil
+}
+
+func (s *Store) Close() {
+	close(s.quit)
+	<-s.writerDone
+	s.closeAll()
 }
 
 func (s *Store) closeAll() {
